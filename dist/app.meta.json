@@ -1,0 +1,23 @@
+{
+  "sdkMajor": 0,
+  "sdkVersion": "0.6.157",
+  "artifactFormatVersion": 1,
+  "pluginId": "agent-roles",
+  "pluginVersion": "0.1.1",
+  "builtWith": {
+    "bbVersion": "0.50.1",
+    "pluginSdkVersion": "0.6.157"
+  },
+  "runtimeSlots": [
+    "classVarianceAuthority",
+    "clsx",
+    "jsxRuntime",
+    "pluginSdkApp",
+    "radixContextMenu",
+    "radixDialog",
+    "react",
+    "reactDom",
+    "sonner",
+    "tailwindMerge"
+  ]
+}

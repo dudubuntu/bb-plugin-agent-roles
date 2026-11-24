@@ -20,6 +20,8 @@ import {
   ROLES_CHANGED,
   RUNS_CHANGED,
   SLUG_RE,
+  SKILL_ID_RE,
+  configurableSkillSelection,
   graphLayers,
   validateGraph,
   type RoleColor,
@@ -42,6 +44,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const slugSchema = z.string().regex(SLUG_RE, "lowercase letters, digits and dashes; max 40");
+const skillIdSchema = z.string().regex(SKILL_ID_RE, "lowercase letters, digits and dashes; max 64");
 
 const roleSchema = z.object({
   id: z.string(),
@@ -49,6 +52,7 @@ const roleSchema = z.object({
   name: z.string(),
   description: z.string(),
   instructions: z.string(),
+  skills: z.array(skillIdSchema),
   providerId: z.string().nullable(),
   model: z.string().nullable(),
   reasoningLevel: z.enum(REASONING_LEVELS).nullable(),
@@ -66,6 +70,7 @@ const roleInputSchema = z
     name: z.string().trim().min(1).max(80),
     description: z.string().trim().max(300).default(""),
     instructions: z.string().trim().min(1).max(20_000),
+    skills: z.array(skillIdSchema).max(64).default([]),
     providerId: z.string().min(1).nullable().default(null),
     model: z.string().min(1).nullable().default(null),
     reasoningLevel: z.enum(REASONING_LEVELS).nullable().default(null),
@@ -487,6 +492,7 @@ export default async function plugin(bb: BbPluginApi) {
        last_report_hash TEXT,
        created_at INTEGER NOT NULL
      )`,
+    `ALTER TABLE roles ADD COLUMN skills TEXT NOT NULL DEFAULT '[]'`,
   ]);
   db.pragma("foreign_keys = ON");
 
@@ -507,13 +513,23 @@ export default async function plugin(bb: BbPluginApi) {
 
   // ------------------------------------------------------------------ roles
   interface RoleRow {
-    id: string; slug: string; name: string; description: string; instructions: string;
+    id: string; slug: string; name: string; description: string; instructions: string; skills: string;
     provider_id: string | null; model: string | null; reasoning_level: string | null;
     permission_mode: string | null; color: string; sort_order: number; created_at: number; updated_at: number;
+  }
+  function parseRoleSkills(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && SKILL_ID_RE.test(v)) : [];
+    } catch {
+      return [];
+    }
   }
   const toRole = (r: RoleRow): Role =>
     roleSchema.parse({
       id: r.id, slug: r.slug, name: r.name, description: r.description, instructions: r.instructions,
+      skills: parseRoleSkills(r.skills),
       providerId: r.provider_id, model: r.model,
       reasoningLevel: r.reasoning_level, permissionMode: r.permission_mode,
       color: (ROLE_COLORS as readonly string[]).includes(r.color) ? r.color : "gray",
@@ -525,9 +541,9 @@ export default async function plugin(bb: BbPluginApi) {
     get: db.prepare(`SELECT * FROM roles WHERE id = ?`),
     bySlug: db.prepare(`SELECT * FROM roles WHERE slug = ?`),
     maxSort: db.prepare(`SELECT COALESCE(MAX(sort_order), -1) AS m FROM roles`),
-    insert: db.prepare(`INSERT INTO roles (id, slug, name, description, instructions, provider_id, model, reasoning_level, permission_mode, color, sort_order, created_at, updated_at)
-      VALUES (@id, @slug, @name, @description, @instructions, @providerId, @model, @reasoningLevel, @permissionMode, @color, @sortOrder, @now, @now)`),
-    update: db.prepare(`UPDATE roles SET slug=@slug, name=@name, description=@description, instructions=@instructions, provider_id=@providerId, model=@model,
+    insert: db.prepare(`INSERT INTO roles (id, slug, name, description, instructions, skills, provider_id, model, reasoning_level, permission_mode, color, sort_order, created_at, updated_at)
+      VALUES (@id, @slug, @name, @description, @instructions, @skills, @providerId, @model, @reasoningLevel, @permissionMode, @color, @sortOrder, @now, @now)`),
+    update: db.prepare(`UPDATE roles SET slug=@slug, name=@name, description=@description, instructions=@instructions, skills=@skills, provider_id=@providerId, model=@model,
       reasoning_level=@reasoningLevel, permission_mode=@permissionMode, color=@color, updated_at=@now WHERE id=@id`),
     setSort: db.prepare(`UPDATE roles SET sort_order = ? WHERE id = ?`),
     delete: db.prepare(`DELETE FROM roles WHERE id = ?`),
@@ -545,7 +561,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (roleBySlug(input.slug)) throw new Error(`Role slug "${input.slug}" already exists`);
     const id = newId("role");
     const { m } = roleStmts.maxSort.get() as { m: number };
-    roleStmts.insert.run({ id, ...input, sortOrder: m + 1, now: Date.now() });
+    roleStmts.insert.run({ id, ...input, skills: JSON.stringify(input.skills), sortOrder: m + 1, now: Date.now() });
     publishRoles();
     scheduleSync();
     return getRole(id)!;
@@ -555,7 +571,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (!current) throw new Error(`No role with id ${id}`);
     const next = { ...current, ...patch };
     if (next.slug !== current.slug && roleBySlug(next.slug)) throw new Error(`Role slug "${next.slug}" already exists`);
-    roleStmts.update.run({ ...next, id, now: Date.now() });
+    roleStmts.update.run({ ...next, skills: JSON.stringify(next.skills), id, now: Date.now() });
     publishRoles();
     scheduleSync();
     return getRole(id)!;
@@ -653,14 +669,14 @@ export default async function plugin(bb: BbPluginApi) {
     put: (s: SyncState) => { syncStmts.put.run({ ...s, fileKeep: s.fileKeep ? JSON.stringify(s.fileKeep) : null }); },
     remove: (slug: string) => { syncStmts.remove.run(slug); },
   };
-  const canonInput = (c: Canon) => roleInputSchema.parse({
-    slug: c.slug, name: c.name, description: c.description.slice(0, 300), instructions: c.instructions,
+  const canonInput = (c: Canon, skills: string[] = []) => roleInputSchema.parse({
+    slug: c.slug, name: c.name, description: c.description.slice(0, 300), instructions: c.instructions, skills,
     providerId: c.providerId, model: c.model, reasoningLevel: c.reasoningLevel, permissionMode: c.permissionMode, color: c.color,
   });
   const roleSide = {
     list: () => listRoles(),
     create: (c: Canon) => { createRole(canonInput(c)); },
-    update: (id: string, c: Canon) => { updateRole(id, canonInput(c)); },
+    update: (id: string, c: Canon) => { updateRole(id, canonInput(c, getRole(id)?.skills ?? [])); },
     remove: (id: string) => { deleteRole(id); },
   };
 
@@ -781,11 +797,22 @@ export default async function plugin(bb: BbPluginApi) {
     return thread.id;
   }
 
+  const warnedRoles = new Set<string>();
+  function configureSkills(role: Role | null): string[] {
+    const { selected, skipped } = configurableSkillSelection(role?.skills ?? []);
+    if (skipped.length > 0 && role && !warnedRoles.has(role.slug)) {
+      warnedRoles.add(role.slug);
+      const preview = skipped.slice(0, 8).join(", ") + (skipped.length > 8 ? ", …" : "");
+      bb.log.warn(`role ${role.slug}: ${skipped.length} skill id(s) (${preview}) are not agent-roles plugin skill names; BB configure() only accepts this plugin's own skill roots, so they are skipped here (BB injects global skills into every session)`);
+    }
+    return selected;
+  }
+
   const INSTRUCTION_BUDGET = 3900; // bb truncates configure() instructions at 4096 chars
   bb.agents.configure((ctx) => {
     const slug = typeof ctx.pluginMetadata.roleSlug === "string" ? ctx.pluginMetadata.roleSlug : roleThread(ctx.thread.id)?.role_slug;
     const role = slug ? roleBySlug(slug) : null;
-    if (!role) return { tools: [], skills: ["agent-roles"] };
+    if (!role) return { tools: [], skills: configureSkills(null) };
     const taskKey = typeof ctx.pluginMetadata.taskKey === "string" ? ctx.pluginMetadata.taskKey : roleThread(ctx.thread.id)?.task_key ?? null;
     const head = [
       `# Your role: ${role.name}`,
@@ -800,7 +827,7 @@ export default async function plugin(bb: BbPluginApi) {
       bb.log.warn(`role ${role.slug}: instructions exceed the ${INSTRUCTION_BUDGET}-char budget and were truncated for thread ${ctx.thread.id}`);
       body = body.slice(0, INSTRUCTION_BUDGET - head.length - 20) + "\n[…truncated]";
     }
-    return { tools: [], skills: ["agent-roles"], instructions: head + body };
+    return { tools: [], skills: configureSkills(role), instructions: head + body };
   });
 
   // ------------------------------------------------------------------ role jobs in Tasks

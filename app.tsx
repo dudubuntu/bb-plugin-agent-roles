@@ -174,12 +174,12 @@ function useAsync() {
 
 type RoleDraft = Omit<Role, "id" | "sortOrder" | "createdAt" | "updatedAt">;
 const emptyRole = (): RoleDraft => ({
-  slug: "", name: "", description: "", instructions: "",
+  slug: "", name: "", description: "", instructions: "", skills: [],
   providerId: null, model: null, reasoningLevel: null, permissionMode: null, color: "gray",
 });
 /** Only the editable fields: an existing Role carries id/sortOrder/timestamps the strict RPC schema rejects. */
 const roleDraft = (r: RoleDraft): RoleDraft => ({
-  slug: r.slug.trim(), name: r.name.trim(), description: r.description, instructions: r.instructions,
+  slug: r.slug.trim(), name: r.name.trim(), description: r.description, instructions: r.instructions, skills: r.skills,
   providerId: r.providerId, model: r.model, reasoningLevel: r.reasoningLevel, permissionMode: r.permissionMode, color: r.color,
 });
 

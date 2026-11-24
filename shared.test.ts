@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateGraph, graphLayers, type GraphNodeShape } from './shared.ts';
+import { validateGraph, graphLayers, roleSkillSelection, configurableSkillSelection, type GraphNodeShape } from './shared.ts';
 const node = (id: string, inputs: string[] = []): GraphNodeShape => ({ id, inputs, roleSlug: 'analyst', label: id, prompt: '{task}', final: false });
 test('branches merge only after every dependency, regardless of input order', () => {
   const nodes = [node('merge', ['left', 'right']), node('right', ['start']), node('start'), node('left', ['start'])];
@@ -20,6 +20,16 @@ test('visual coordinates do not change scheduling or mutate nodes', () => {
   assert.deepEqual(validateGraph(nodes).map(n => n.id), ['a', 'b']);
   assert.equal(graphLayers(nodes).get('b'), 1);
   assert.deepEqual(nodes, before);
+});
+
+test('role with skills selects them in configure, role without skills selects only agent-roles', () => {
+  assert.deepEqual(roleSkillSelection([]), ['agent-roles']);
+  assert.deepEqual(roleSkillSelection(['design-cook', 'unlazy']), ['agent-roles', 'design-cook', 'unlazy']);
+  assert.deepEqual(roleSkillSelection(['design-cook', 'design-cook', 'agent-roles']), ['agent-roles', 'design-cook']);
+  assert.deepEqual(configurableSkillSelection([]).selected, ['agent-roles']);
+  assert.deepEqual(configurableSkillSelection(['design-critique', 'content-strategy']).selected,
+    ['agent-roles', 'design-critique', 'content-strategy']);
+  assert.deepEqual(configurableSkillSelection(['design-critique']).skipped, []);
 });
 
 test('reconnect either end without losing other inputs or changing original data', async () => {

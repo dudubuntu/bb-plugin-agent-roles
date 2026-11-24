@@ -19,6 +19,18 @@ export const ROLES_CHANGED = "roles-changed";
 export const RUNS_CHANGED = "runs-changed";
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const PLUGIN_SKILL_IDS = ["agent-roles"] as const;
+
+/** Desired skill id list for a role selection: plugin skills first, deduped. */
+export function roleSkillSelection(skills: readonly string[]): string[] {
+  return [...new Set([...PLUGIN_SKILL_IDS, ...skills])];
+}
+
+/** Role skills are symlinked into this plugin's skills/ root, so configure() accepts them. */
+export function configurableSkillSelection(skills: readonly string[]): { selected: string[]; skipped: string[] } {
+  return { selected: roleSkillSelection(skills), skipped: [] };
+}
 
 /** Placeholders a stage prompt may use. */
 export const PROMPT_PLACEHOLDERS = {
